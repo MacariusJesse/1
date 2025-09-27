@@ -601,15 +601,28 @@ class OrganizationMember(ReplicatedRegionModel):
         Must check if member member has member:admin first before checking
         """
         member_scopes = self.get_scopes()
+        allowed_roles = []
 
         # NOTE: We must fetch scopes using self.organization.get_scopes(role) instead of r.scopes
         # because this accounts for the org option that allows/restricts members from having the
         # 'alerts:write' scope, which is given by default to the member role in the SENTRY_ROLES config.
-        return [
-            r
-            for r in organization_roles.get_all()
-            if self.organization.get_scopes(r).issubset(member_scopes)
-        ]
+        for r in organization_roles.get_all():
+            role_scopes = self.organization.get_scopes(r)
+            
+            # Allow roles whose scopes are a subset of the inviter's scopes
+            if role_scopes.issubset(member_scopes):
+                allowed_roles.append(r)
+            # Special case: if the user has member:invite permission and the feature is enabled,
+            # they should be able to invite members with the "member" role
+            elif (
+                r.id == "member"
+                and "member:invite" in member_scopes
+                and features.has("organizations:members-invite-teammates", self.organization)
+                and self.organization.flags.allow_member_invite
+            ):
+                allowed_roles.append(r)
+        
+        return allowed_roles
 
     def is_only_owner(self) -> bool:
         if organization_roles.get_top_dog().id != self.role:
